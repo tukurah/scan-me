@@ -43,7 +43,7 @@ button{width:auto;background:#ffd21f;color:#1b1464;font-weight:700;cursor:pointe
 <div class="count"><span id="total">0</span><span>devices<br>scanned</span></div>
 </header>
 <p id="status" role="status">Connecting…</p>
-<form id="login" hidden><label for="pass">Dashboard passcode<input id="pass" type="password" autocomplete="current-password" required></label><button>Open dashboard</button></form>
+<form id="login" hidden><label for="pass">Dashboard password<input id="pass" type="password" autocomplete="current-password" required></label><button>Open dashboard</button></form>
 <div class="cols" hidden>
 <section><h2>Latest scans</h2><ul id="list"></ul></section>
 <section><h2>Systems</h2><ul id="bars"></ul>
@@ -77,6 +77,14 @@ button{width:auto;background:#ffd21f;color:#1b1464;font-weight:700;cursor:pointe
       s.append(el("b", k), el("span", v)); i.style.width = 100 * v / rows.length + "%"; li.append(s, i); return li;
     }));
   };
+  // The database key, encrypted with the dashboard password.
+  const LOCK = {"n":1000000,"salt":"9mTpf3sX+czqTl4F2sq9GQ==","iv":"VZyxFqmoRixXv1mV","data":"+OhEpS1m+FZvPnawui5TFUcLuClH2R+s0PcHhDnTOb4zcZedC4KsTwpV8tSgh9/rTgcqChKCYbmL73tA/r6WF7NHktH4Cd+7Jw1kM6PDy32oWn3N5cUlukmDOmBkp7/vyY6rq9Ds6JdBZl26x5N5ivr8+aTiNQadNJN5qkNLWyQYlJK2cpkr0b+1x0DcQN4="};
+  const unlock = async password => {
+    const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+    const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveKey"]);
+    const key = await crypto.subtle.deriveKey({ name: "PBKDF2", hash: "SHA-256", salt: bytes(LOCK.salt), iterations: LOCK.n }, base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+    return new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes(LOCK.iv) }, key, bytes(LOCK.data)));
+  };
   let pass = "", timer, sure = false;
   try { pass = sessionStorage.getItem("pass") || ""; } catch {}
   const redis = async cmd => {
@@ -102,18 +110,21 @@ button{width:auto;background:#ffd21f;color:#1b1464;font-weight:700;cursor:pointe
       show(true); draw(rows);
       $("status").textContent = rows.length ? "Live. New scans appear by themselves." : "Live. Waiting for the first scan.";
     } catch (e) {
-      if (e.message === "passcode") { show(false); $("status").textContent = "That passcode is not right."; return; }
+      if (e.message === "passcode") { show(false); $("status").textContent = "Please enter the password again."; return; }
       $("status").textContent = "Can't reach the database. Trying again…";
     }
     timer = setTimeout(poll, 3000);
   };
-  $("login").addEventListener("submit", e => { e.preventDefault(); pass = $("pass").value.trim(); poll(); });
+  $("login").addEventListener("submit", e => { e.preventDefault();
+    $("status").textContent = "Checking password…";
+    unlock($("pass").value.trim()).then(key => { pass = key; $("pass").value = ""; poll(); }, () => { $("status").textContent = "That password is not right."; });
+  });
   $("clear").addEventListener("click", async () => {
     if (!sure) { sure = true; $("clear").textContent = "Click again to erase everything"; setTimeout(() => { sure = false; $("clear").textContent = "Erase all scans"; }, 4000); return; }
     try { await redis(["DEL", "scanme:scans"]); poll(); } catch { $("status").textContent = "Could not erase the scans. Try again."; }
   });
   document.addEventListener("visibilitychange", () => { if (!document.hidden && pass && $("login").hidden) poll(); });
-  if (pass) poll(); else { show(false); $("status").textContent = "Enter your passcode to see the scans."; }
+  if (pass) poll(); else { show(false); $("status").textContent = "Enter your password to see the scans."; }
 }
 </script>
 </body>
