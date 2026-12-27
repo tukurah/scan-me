@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>You have been pranked</title>
-<meta name="claude:search" content="A one-screen prank page. It shows a large laughing emoji above the words You Have Been Pranked, centred on a bright yellow background. People open it by scanning a QR code. Also known as a gotcha page or joke landing page.">
+<meta name="claude:search" content="A one-screen prank page. It shows a large laughing emoji above the words You Have Been Pranked, centred on a bright yellow background, then the device details the browser revealed. People open it by scanning a QR code. Also known as a gotcha page or joke landing page.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lilita+One&display=swap">
 <style>
@@ -12,18 +12,53 @@
 html,body{height:100%;margin:0}
 body{background:#ffd21f;color:#1b1464}
 main{min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:min(4vh,32px);padding:20px;text-align:center}
-.face{font-size:min(46vw,38vh,300px);line-height:1.1;animation:laugh .7s ease-in-out infinite alternate}
-h1{margin:0;font:400 min(17vw,17vh,150px)/1 "Lilita One","Arial Black",Impact,sans-serif;text-transform:uppercase}
+.face{font-size:min(40vw,24vh,300px);line-height:1.1;animation:laugh .7s ease-in-out infinite alternate}
+h1{margin:0;font:400 min(16vw,11vh,150px)/1 "Lilita One","Arial Black",Impact,sans-serif;text-transform:uppercase}
 h1 span{display:block}
 @keyframes laugh{from{transform:rotate(-9deg)}to{transform:rotate(9deg) scale(1.06)}}
 @media(orientation:landscape) and (max-height:500px){main{padding:10px 20px;gap:2vh}.face{font-size:34vh}h1{font-size:min(10vw,21vh)}h1 span:not(:last-child){display:inline}}
 @media(prefers-reduced-motion:reduce){.face{animation:none}}
+.seen{width:min(100%,420px);background:#1b1464;color:#fff;border-radius:18px;padding:16px 20px;font:16px/1.45 system-ui,sans-serif;text-align:left}
+.seen h2{margin:0 0 8px;font-size:18px}
+dl{margin:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 16px}
+dd{margin:0;font-weight:700;overflow-wrap:anywhere;color:#ffd21f}
+.seen p{margin:10px 0 0;font-size:14px}
 </style>
 </head>
 <body>
 <main>
 <div class="face" role="img" aria-label="Laughing emoji">🤣</div>
 <h1><span>You have</span> <span>been</span> <span>pranked!</span></h1>
+<section class="seen" hidden>
+<h2>This link just learned, without asking:</h2>
+<dl><dt>Device</dt><dd id="model"></dd><dt>System</dt><dd id="os"></dd><dt>Browser</dt><dd id="browser"></dd></dl>
+<p id="note"></p>
+</section>
 </main>
+<script src="config.js"></script>
+<script src="device.js"></script>
+<script>
+(async () => {
+  const d = await detectDevice(), $ = id => document.getElementById(id);
+  for (const k of ["model", "os", "browser"]) $(k).textContent = d[k];
+  $("note").textContent = "A scammer's link could do the same. Check the address before you tap.";
+  document.querySelector(".seen").hidden = false;
+  if (!window.API_URL) return;
+  let done = false;
+  try { done = localStorage.getItem("scan-saved") === "1"; } catch {}
+  if (!done) {
+    try {
+      const r = await fetch(API_URL + "/pipeline", {
+        method: "POST", headers: { Authorization: "Bearer " + API_KEY }, signal: AbortSignal.timeout(15000),
+        // NX keeps the first timer, so the whole list is erased 24 hours after its first scan.
+        body: JSON.stringify([["LPUSH", "scanme:scans", JSON.stringify({ ...d, t: Date.now() })], ["EXPIRE", "scanme:scans", 86400, "NX"]])
+      });
+      done = r.ok && (await r.json()).every(x => !x.error);
+      if (done) try { localStorage.setItem("scan-saved", "1"); } catch {}
+    } catch {}
+  }
+  if (done) $("note").textContent = "These 3 details and the time were saved for a cybersecurity demo and are erased automatically within 24 hours. Your name, number and location were not collected. A scammer would not tell you.";
+})();
+</script>
 </body>
 </html>

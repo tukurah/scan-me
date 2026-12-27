@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Live scan dashboard</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lilita+One&display=swap">
+<style>
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#1b1464;color:#fff;font:18px/1.45 system-ui,sans-serif}
+main{max-width:1240px;margin:auto;padding:clamp(16px,3vw,40px)}
+header{display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:12px 32px}
+h1,#total{font-family:"Lilita One","Arial Black",sans-serif;font-weight:400;margin:0;line-height:1.05}
+h1{font-size:clamp(32px,5vw,52px);flex:1 1 320px}
+.count{display:flex;align-items:center;gap:14px}
+#total{font-size:clamp(64px,10vw,120px);color:#ffd21f}
+#status{margin:8px 0 24px;font-size:16px}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:32px}
+h2{font-size:22px;margin:0 0 12px}
+ul{list-style:none;margin:0;padding:0}
+#list li{display:flex;justify-content:space-between;gap:16px;padding:10px 0;border-top:1px solid #4a43a0}
+#list b{display:block;font-size:21px;color:#ffd21f;overflow-wrap:anywhere}
+#list time{white-space:nowrap}
+#bars li{margin-bottom:12px}
+#bars span{display:flex;justify-content:space-between}
+#bars i{display:block;height:14px;border-radius:7px;background:#ffd21f;min-width:6px}
+form{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin:24px 0}
+label{flex:1 1 220px;max-width:340px}
+input,button{display:block;width:100%;min-height:48px;font:inherit;font-size:18px;border-radius:12px;border:2px solid #ffd21f;padding:8px 14px}
+button{width:auto;background:#ffd21f;color:#1b1464;font-weight:700;cursor:pointer}
+#clear{background:none;color:#fff;border-color:#4a43a0;margin-top:24px;font-size:16px}
+:focus-visible{outline:3px solid #fff;outline-offset:2px}
+[hidden]{display:none!important}
+.lesson{margin-top:28px;background:#ffd21f;color:#1b1464;border-radius:18px;padding:18px 22px}
+.lesson p{margin:0 0 8px}.lesson p:last-child{margin:0}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>What your phones told me when you scanned</h1>
+<div class="count"><span id="total">0</span><span>devices<br>scanned</span></div>
+</header>
+<p id="status" role="status">Connecting…</p>
+<form id="login" hidden><label for="pass">Dashboard passcode<input id="pass" type="password" autocomplete="current-password" required></label><button>Open dashboard</button></form>
+<div class="cols" hidden>
+<section><h2>Latest scans</h2><ul id="list"></ul></section>
+<section><h2>Systems</h2><ul id="bars"></ul>
+<div class="lesson">
+<h2>Nobody was asked for permission</h2>
+<p>Every link you open reveals your device, system and browser. It also reveals your internet address, which gives a rough location. This demo did not save that.</p>
+<p>Attackers use these details to choose the right fake page or scam for your phone.</p>
+<p><b>Check the address before you tap. Keep your phone updated. Never type a password on a page you reached from a code.</b></p>
+</div></section>
+</div>
+<button id="clear" type="button" hidden>Erase all scans</button>
+</main>
+<script src="config.js"></script>
+<script>
+{
+  const $ = id => document.getElementById(id);
+  const el = (tag, text) => { const e = document.createElement(tag); if (text != null) e.textContent = text; return e; };
+  const draw = rows => {
+    rows.sort((a, b) => b.t - a.t);
+    $("total").textContent = rows.length;
+    $("list").replaceChildren(...rows.slice(0, 12).map(r => {
+      const li = el("li"), left = el("div");
+      left.append(el("b", r.model), el("span", `${r.os}, ${r.browser}`));
+      li.append(left, el("time", new Date(r.t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })));
+      return li;
+    }));
+    const n = {};
+    for (const r of rows) { const k = String(r.os).split(" ")[0]; n[k] = (n[k] || 0) + 1; }
+    $("bars").replaceChildren(...Object.entries(n).sort((a, b) => b[1] - a[1]).map(([k, v]) => {
+      const li = el("li"), s = el("span"), i = el("i");
+      s.append(el("b", k), el("span", v)); i.style.width = 100 * v / rows.length + "%"; li.append(s, i); return li;
+    }));
+  };
+  let pass = "", timer, sure = false;
+  try { pass = sessionStorage.getItem("pass") || ""; } catch {}
+  const redis = async cmd => {
+    const r = await fetch(API_URL, { method: "POST", cache: "no-store", headers: { Authorization: "Bearer " + pass }, body: JSON.stringify(cmd), signal: AbortSignal.timeout(10000) });
+    if (r.status === 401 || r.status === 403) throw new Error("passcode");
+    const j = await r.json();
+    if (j.error) throw new Error(/NOPERM|WRONGPASS|unauthorized/i.test(j.error) ? "passcode" : "server");
+    return j.result;
+  };
+  // Anyone can send to the list, so show only entries that look like real scans.
+  const parse = raw => { try {
+    const d = JSON.parse(raw), ok = (v, re) => typeof v === "string" && re.test(v);
+    return ok(d.model, /^[\w .()+\/-]{1,40}$/) && ok(d.browser, /^[A-Za-z ]{1,20}$/) && Number.isFinite(d.t)
+      && ok(d.os, /^(iOS|iPadOS|macOS|Windows|ChromeOS|Linux|Other|Android)( \d{1,3})?$/) ? d : null;
+  } catch { return null; } };
+  const show = open => { document.querySelector(".cols").hidden = $("clear").hidden = !open; $("login").hidden = open; };
+  const poll = async () => {
+    clearTimeout(timer);
+    if (document.hidden) return;
+    try {
+      const rows = (await redis(["LRANGE", "scanme:scans", 0, 999])).map(parse).filter(Boolean);
+      try { sessionStorage.setItem("pass", pass); } catch {}
+      show(true); draw(rows);
+      $("status").textContent = rows.length ? "Live. New scans appear by themselves." : "Live. Waiting for the first scan.";
+    } catch (e) {
+      if (e.message === "passcode") { show(false); $("status").textContent = "That passcode is not right."; return; }
+      $("status").textContent = "Can't reach the database. Trying again…";
+    }
+    timer = setTimeout(poll, 3000);
+  };
+  $("login").addEventListener("submit", e => { e.preventDefault(); pass = $("pass").value.trim(); poll(); });
+  $("clear").addEventListener("click", async () => {
+    if (!sure) { sure = true; $("clear").textContent = "Click again to erase everything"; setTimeout(() => { sure = false; $("clear").textContent = "Erase all scans"; }, 4000); return; }
+    try { await redis(["DEL", "scanme:scans"]); poll(); } catch { $("status").textContent = "Could not erase the scans. Try again."; }
+  });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && pass && $("login").hidden) poll(); });
+  if (pass) poll(); else { show(false); $("status").textContent = "Enter your passcode to see the scans."; }
+}
+</script>
+</body>
+</html>
